@@ -1,7 +1,5 @@
-import os
 from typing import List
 import numpy as np
-import asyncpg
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import text

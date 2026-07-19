@@ -114,3 +114,79 @@ def test_navigation_api_endpoint(client):
     assert data["end"] == "section_102"
     assert "route" in data
     assert "details" in data
+
+# 6. Test Chat Stream endpoint with Ticket Context
+@patch("app.agents.chat_agent.genai.GenerativeModel")
+def test_chat_stream_endpoint(mock_genai, client):
+    mock_model_instance = MagicMock()
+    mock_chunk1 = MagicMock()
+    mock_chunk1.text = "Hello "
+    mock_chunk2 = MagicMock()
+    mock_chunk2.text = "world!"
+    mock_model_instance.generate_content.return_value = [mock_chunk1, mock_chunk2]
+    mock_genai.return_value = mock_model_instance
+
+    response = client.post(
+        "/chat/stream",
+        json={
+            "message": "Where is my seat?",
+            "ticket": {
+                "match": "Argentina vs France",
+                "gate": "B",
+                "section": "102",
+                "row": "E",
+                "seat": "12",
+                "userName": "Diego Rossi",
+                "lang": "es"
+            }
+        }
+    )
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    assert "data: Hello" in response.text
+    assert "data: world!" in response.text
+
+# 7. Test WebSocket heatmap endpoint
+def test_websocket_endpoint(client):
+    with client.websocket_connect("/heatmap/ws") as websocket:
+        from app.services.websocket_manager import manager
+        assert len(manager.active_connections) > 0
+
+# 8. Test pgvector store queries (Mocked Database Sessions)
+@patch("app.services.vector_store.get_session")
+@pytest.mark.asyncio
+async def test_vector_store_upsert(mock_get_session):
+    mock_session = AsyncMock()
+    async def mock_session_generator():
+        yield mock_session
+    mock_get_session.return_value = mock_session_generator()
+    
+    import numpy as np
+    from app.services.vector_store import upsert_embeddings
+    
+    ids = [1, 2]
+    embs = [np.array([0.1, 0.2]), np.array([0.3, 0.4])]
+    await upsert_embeddings(ids, embs)
+    
+    assert mock_session.execute.called
+    assert mock_session.commit.called
+
+@patch("app.services.vector_store.get_session")
+@pytest.mark.asyncio
+async def test_vector_store_query(mock_get_session):
+    mock_session = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.fetchall.return_value = [(1,), (2,)]
+    mock_session.execute.return_value = mock_result
+    
+    async def mock_session_generator():
+        yield mock_session
+    mock_get_session.return_value = mock_session_generator()
+    
+    import numpy as np
+    from app.services.vector_store import query_similar
+    
+    embedding = np.array([0.1, 0.2])
+    res = await query_similar(embedding, top_k=2)
+    assert res == [1, 2]
+    assert mock_session.execute.called

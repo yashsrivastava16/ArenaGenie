@@ -1,6 +1,4 @@
-import os
 import json
-import asyncio
 from typing import List, Dict
 import redis.asyncio as redis
 from ..settings import settings

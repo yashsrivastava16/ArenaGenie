@@ -42,10 +42,35 @@ class ChatAgent:
             yield "Gemini API key is not configured. Please set GEMINI_API_KEY in your .env file."
             return
 
+        ticket = inputs.get("ticket")
+        system_instruction = SYSTEM_INSTRUCTION
+        
+        if ticket:
+            ticket_dict = ticket if isinstance(ticket, dict) else (ticket.model_dump() if hasattr(ticket, "model_dump") else getattr(ticket, "__dict__", {}))
+            details = []
+            if ticket_dict.get("userName"):
+                details.append(f"Attendee Name: {ticket_dict['userName']}")
+            if ticket_dict.get("match"):
+                details.append(f"Match attending: {ticket_dict['match']}")
+            if ticket_dict.get("gate"):
+                details.append(f"Assigned Entrance Gate: Gate {ticket_dict['gate']}")
+            if ticket_dict.get("section"):
+                details.append(f"Seat Location: Section {ticket_dict['section']}")
+            if ticket_dict.get("row"):
+                details.append(f"Seat Row: Row {ticket_dict['row']}")
+            if ticket_dict.get("seat"):
+                details.append(f"Seat Number: Seat {ticket_dict['seat']}")
+            if ticket_dict.get("lang"):
+                details.append(f"Preferred Language: {ticket_dict['lang']}")
+            
+            if details:
+                system_instruction += "\n\nACTIVE USER SCAN CONTEXT:\n" + "\n".join(f"- {d}" for d in details)
+                system_instruction += "\n\nYou MUST personalize your greeting and answers based on this active ticket context where appropriate (e.g. refer to the spectator by name, guide them directly to their specific gate/section, check matches for their match date)."
+
         try:
             model = genai.GenerativeModel(
                 model_name=settings.LLM_MODEL,
-                system_instruction=SYSTEM_INSTRUCTION
+                system_instruction=system_instruction
             )
             
             # Since generating stream is synchronous and blocking, run in executor

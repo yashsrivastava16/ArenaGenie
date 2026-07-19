@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useContext } from "react";
+import React, { useState, useEffect, useRef, useContext, useCallback } from "react";
 import { 
   Bot, 
   MapPin, 
@@ -84,6 +84,15 @@ const SUPPORTED_LANGUAGES = [
   { code: "en", name: "English", native: "English", welcome: "Welcome to the 2026 FIFA World Cup!" }
 ];
 
+const formatNodeName = (name: string) => {
+  if (!name) return "";
+  return name
+    .replace("_", " ")
+    .split(" ")
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+};
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8005";
 const WS_BASE = process.env.NEXT_PUBLIC_WS_BASE || "ws://localhost:8005";
 
@@ -101,6 +110,7 @@ export default function Home() {
   const [inputValue, setInputValue] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const currentTextRef = useRef("");
 
   // Map Navigation State
   const [mapMode, setMapMode] = useState<"standard" | "accessible" | "crowd">("standard");
@@ -211,7 +221,18 @@ export default function Home() {
       const response = await fetch(`${API_BASE}/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: queryText })
+        body: JSON.stringify({ 
+          message: queryText,
+          ticket: scannedTicket ? {
+            match: scannedTicket.match,
+            gate: scannedTicket.gate,
+            section: scannedTicket.section,
+            row: scannedTicket.row,
+            seat: scannedTicket.seat,
+            userName: scannedTicket.userName,
+            lang: scannedTicket.lang
+          } : null
+        })
       });
 
       if (!response.ok) throw new Error("Backend offline");
@@ -224,7 +245,7 @@ export default function Home() {
       setMessages(prev => [...prev, { sender: "bot", text: "", timestamp: new Date() }]);
       setIsTyping(false);
 
-      let currentText = "";
+      currentTextRef.current = "";
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -234,12 +255,12 @@ export default function Home() {
           if (line.startsWith("data: ")) {
             const content = line.substring(6);
             if (content.trim()) {
-              currentText += content;
+              currentTextRef.current += content;
               setMessages(prev => {
                 const list = [...prev];
                 list[list.length - 1] = { 
                   ...list[list.length - 1], 
-                  text: currentText 
+                  text: currentTextRef.current 
                 };
                 return list;
               });
@@ -247,7 +268,7 @@ export default function Home() {
           }
         }
       }
-    } catch (err) {
+    } catch {
       // Fallback response if backend offline
       setTimeout(() => {
         setIsTyping(false);
@@ -301,7 +322,7 @@ export default function Home() {
   };
 
   // Map routing calculation (FastAPI port 8005)
-  const calculateRoute = async () => {
+  const calculateRoute = useCallback(async () => {
     if (!navStart || !navEnd) return;
     setIsNavigating(true);
 
@@ -321,7 +342,7 @@ export default function Home() {
           `Arrive at destination (${formatNodeName(navEnd)})`
         ]
       });
-    } catch (err) {
+    } catch {
       // Fallback route calculations
       setTimeout(() => {
         const timeEstimate = Math.random() > 0.5 ? 4 : 3;
@@ -340,7 +361,7 @@ export default function Home() {
     } finally {
       setIsNavigating(false);
     }
-  };
+  }, [navStart, navEnd, mapMode]);
 
   // Translation handler (FastAPI port 8005)
   const handleTranslateMessage = async (isFan: boolean) => {
@@ -371,7 +392,7 @@ export default function Home() {
       setTranslationChats(prev => [...prev, newChat]);
       if (isFan) setFanMessage("");
       else setVolunteerReply("");
-    } catch (err) {
+    } catch {
       // Fallback translator mock
       setTimeout(() => {
         let translatedText = text;
@@ -425,7 +446,7 @@ export default function Home() {
       const data = await response.json();
       setInsights(data.insight);
       setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] AI Insights generated successfully.`]);
-    } catch (err) {
+    } catch {
       setTimeout(() => {
         const mockSuggestions = [
           "Gate A density is 92%. Activating auxiliary ticket lanes at Gate B. Queue times are expected to drop by 10 minutes within 15 minutes.",
@@ -447,21 +468,22 @@ export default function Home() {
     alert(`Success: Dispatch instructions initiated for "${action}"`);
   };
 
-  const formatNodeName = (name: string) => {
-    if (!name) return "";
-    return name
-      .replace("_", " ")
-      .split(" ")
-      .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(" ");
-  };
 
   // Run calculations automatically if start/end, or map mode changes
   useEffect(() => {
+    let active = true;
     if (navStart && navEnd) {
-      calculateRoute();
+      const timer = setTimeout(() => {
+        if (active) {
+          calculateRoute();
+        }
+      }, 0);
+      return () => {
+        active = false;
+        clearTimeout(timer);
+      };
     }
-  }, [navStart, navEnd, mapMode]);
+  }, [calculateRoute, navStart, navEnd]);
 
   // Periodic crowd updater simulation fallback (runs if WS disconnected)
   useEffect(() => {
@@ -917,9 +939,16 @@ export default function Home() {
                           fill={mapMode === "crowd" ? "rgba(245, 158, 11, 0.4)" : "rgba(16, 185, 129, 0.15)"} 
                           stroke={navStart === "section_100" || navEnd === "section_100" ? "#10b981" : "#27272a"}
                           strokeWidth="2"
-                          className="cursor-pointer hover:fill-primary/30 transition-all"
+                          className="cursor-pointer hover:fill-primary/30 focus:fill-primary/20 focus:outline-none transition-all"
                           onClick={() => setNavEnd("section_100")}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setNavEnd("section_100");
+                            }
+                          }}
                           role="button"
+                          tabIndex={0}
                           aria-label="Select Section 100 as destination"
                         />
                         <text x="400" y="150" textAnchor="middle" fill="#a1a1aa" fontSize="10" fontWeight="bold">SEC 100</text>
@@ -930,9 +959,16 @@ export default function Home() {
                           fill={mapMode === "crowd" ? "rgba(239, 68, 68, 0.4)" : "rgba(139, 92, 246, 0.1)"} 
                           stroke={navStart === "section_102" || navEnd === "section_102" ? "#8b5cf6" : "#27272a"}
                           strokeWidth="2"
-                          className="cursor-pointer hover:fill-primary/30 transition-all"
+                          className="cursor-pointer hover:fill-primary/30 focus:fill-primary/20 focus:outline-none transition-all"
                           onClick={() => setNavEnd("section_102")}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setNavEnd("section_102");
+                            }
+                          }}
                           role="button"
+                          tabIndex={0}
                           aria-label="Select Section 102 as destination"
                         />
                         <text x="540" y="195" textAnchor="middle" fill="#a1a1aa" fontSize="10" fontWeight="bold">SEC 102</text>
@@ -943,9 +979,16 @@ export default function Home() {
                           fill={mapMode === "crowd" ? "rgba(16, 185, 129, 0.3)" : "rgba(59, 130, 246, 0.1)"} 
                           stroke={navStart === "section_204" || navEnd === "section_204" ? "#3b82f6" : "#27272a"}
                           strokeWidth="2"
-                          className="cursor-pointer hover:fill-primary/30 transition-all"
+                          className="cursor-pointer hover:fill-primary/30 focus:fill-primary/20 focus:outline-none transition-all"
                           onClick={() => setNavEnd("section_204")}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setNavEnd("section_204");
+                            }
+                          }}
                           role="button"
+                          tabIndex={0}
                           aria-label="Select Section 204 as destination"
                         />
                         <text x="270" y="310" textAnchor="middle" fill="#a1a1aa" fontSize="10" fontWeight="bold">SEC 204</text>
@@ -956,37 +999,92 @@ export default function Home() {
                           fill={mapMode === "crowd" ? "rgba(16, 185, 129, 0.3)" : "rgba(245, 158, 11, 0.15)"} 
                           stroke={navStart === "section_215" || navEnd === "section_215" ? "#f59e0b" : "#27272a"}
                           strokeWidth="2"
-                          className="cursor-pointer hover:fill-primary/30 transition-all"
+                          className="cursor-pointer hover:fill-primary/30 focus:fill-primary/20 focus:outline-none transition-all"
                           onClick={() => setNavEnd("section_215")}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setNavEnd("section_215");
+                            }
+                          }}
                           role="button"
+                          tabIndex={0}
                           aria-label="Select Section 215 as destination"
                         />
                         <text x="270" y="195" textAnchor="middle" fill="#a1a1aa" fontSize="10" fontWeight="bold">SEC 215</text>
 
                         {/* Entry Gates */}
                         {/* Gate A (North) */}
-                        <g className="cursor-pointer" onClick={() => setNavStart("gate_a")} role="button" aria-label="Set starting location to Gate A (North)">
+                        <g 
+                          className="cursor-pointer focus:outline-none opacity-90 focus:opacity-100 transition-all" 
+                          onClick={() => setNavStart("gate_a")} 
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setNavStart("gate_a");
+                            }
+                          }}
+                          role="button" 
+                          tabIndex={0}
+                          aria-label="Set starting location to Gate A (North)"
+                        >
                           <circle cx="400" cy="50" r="16" fill={mapMode === "crowd" ? "#ef4444" : "#1e1b4b"} stroke={navStart === "gate_a" ? "#10b981" : "#ef4444"} strokeWidth="2" />
                           <text x="400" y="53" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="bold">A</text>
                           <text x="400" y="30" textAnchor="middle" fill="#a1a1aa" fontSize="9">Gate A (North)</text>
                         </g>
 
                         {/* Gate B (East) */}
-                        <g className="cursor-pointer" onClick={() => setNavStart("gate_b")} role="button" aria-label="Set starting location to Gate B (East)">
+                        <g 
+                          className="cursor-pointer focus:outline-none opacity-90 focus:opacity-100 transition-all" 
+                          onClick={() => setNavStart("gate_b")} 
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setNavStart("gate_b");
+                            }
+                          }}
+                          role="button" 
+                          tabIndex={0}
+                          aria-label="Set starting location to Gate B (East)"
+                        >
                           <circle cx="720" cy="250" r="16" fill={mapMode === "crowd" ? "#10b981" : "#1e1b4b"} stroke={navStart === "gate_b" ? "#10b981" : "#10b981"} strokeWidth="2" />
                           <text x="720" y="253" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="bold">B</text>
                           <text x="755" y="270" textAnchor="middle" fill="#a1a1aa" fontSize="9">Gate B (East)</text>
                         </g>
 
                         {/* Gate C (South) */}
-                        <g className="cursor-pointer" onClick={() => setNavStart("gate_c")} role="button" aria-label="Set starting location to Gate C (South)">
+                        <g 
+                          className="cursor-pointer focus:outline-none opacity-90 focus:opacity-100 transition-all" 
+                          onClick={() => setNavStart("gate_c")} 
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setNavStart("gate_c");
+                            }
+                          }}
+                          role="button" 
+                          tabIndex={0}
+                          aria-label="Set starting location to Gate C (South)"
+                        >
                           <circle cx="400" cy="450" r="16" fill={mapMode === "crowd" ? "#10b981" : "#1e1b4b"} stroke={navStart === "gate_c" ? "#10b981" : "#10b981"} strokeWidth="2" />
                           <text x="400" y="453" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="bold">C</text>
                           <text x="400" y="480" textAnchor="middle" fill="#a1a1aa" fontSize="9">Gate C (South)</text>
                         </g>
 
                         {/* Gate D (West) */}
-                        <g className="cursor-pointer" onClick={() => setNavStart("gate_d")} role="button" aria-label="Set starting location to Gate D (West)">
+                        <g 
+                          className="cursor-pointer focus:outline-none opacity-90 focus:opacity-100 transition-all" 
+                          onClick={() => setNavStart("gate_d")} 
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setNavStart("gate_d");
+                            }
+                          }}
+                          role="button" 
+                          tabIndex={0}
+                          aria-label="Set starting location to Gate D (West)"
+                        >
                           <circle cx="80" cy="250" r="16" fill={mapMode === "crowd" ? "#f59e0b" : "#1e1b4b"} stroke={navStart === "gate_d" ? "#10b981" : "#f59e0b"} strokeWidth="2" />
                           <text x="80" y="253" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="bold">D</text>
                           <text x="45" y="270" textAnchor="middle" fill="#a1a1aa" fontSize="9">Gate D (West)</text>

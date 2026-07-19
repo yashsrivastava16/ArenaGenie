@@ -120,7 +120,7 @@ async def calculate_stadium_route(start: str, end: str, accessible_only: bool = 
         raise ValueError(f"Destination node '{end}' not found in the stadium graph.")
 
     try:
-        path = nx.shortest_path(G, source=start, target=end, weight="weight")
+        path = nx.dijkstra_path(G, source=start, target=end, weight="weight")
         
         # Calculate travel time based on edge base weights and physical distance
         # Dynamic weights contain artificial crowd penalties. For estimated time in seconds, we sum the actual base weights
